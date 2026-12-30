@@ -15,7 +15,46 @@
 pyparsing based module for parsing a dbus method input or output signature.
 """
 
-from pyparsing import Forward, Literal, OneOrMore, ZeroOrMore
+from pyparsing import Empty, Forward, Literal, OneOrMore, ParseException, ZeroOrMore
+
+_MAX_LENGTH = 255
+_MAX_DEPTH = 32
+
+
+def _check_limits(source, start, _tokens):
+    """Bound recursion before parsing, independently of user parse actions."""
+    # Each scope remembers its enclosing array and struct depths. A new
+    # member starts at those depths, not at the depth of its previous sibling.
+    scopes = [(0, 0)]
+    arrays = size = 0
+    for index in range(start, len(source)):
+        code = source[index]
+        if code in " \n\r\t":
+            continue  # Match pyparsing's default whitespace handling.
+        if code not in "ybnqiuxtdhsogva(){}" or (code in ")}" and len(scopes) == 1):
+            break  # The signature may be part of a larger expression.
+        size += 1
+        if size > _MAX_LENGTH:
+            raise ParseException(
+                source, index, f"Signature exceeds {_MAX_LENGTH} bytes"
+            )
+        if code == "a":
+            arrays += 1
+            if arrays > _MAX_DEPTH:
+                raise ParseException(
+                    source, index, f"Array nesting exceeds {_MAX_DEPTH}"
+                )
+            continue
+        if code in "({":
+            structs = scopes[-1][1] + (code == "(")
+            if structs > _MAX_DEPTH:
+                raise ParseException(
+                    source, index, f"Struct nesting exceeds {_MAX_DEPTH}"
+                )
+            scopes.append((arrays, structs))
+        elif code in ")}":
+            scopes.pop()
+        arrays = scopes[-1][0]
 
 
 class Parser:
@@ -67,16 +106,17 @@ class Parser:
 
         self.COMPLETE = Forward()
 
-        self.DICT_ENTRY = (
-            Literal("{") + self.CODE + Forward(self.COMPLETE) + Literal("}")
-        )
+        self.DICT_ENTRY = Literal("{") + self.CODE + self.COMPLETE + Literal("}")
         self.DICT_ENTRY.setName("DICT_ENTRY")
 
-        self.ARRAY = Literal("a") + (Forward(self.COMPLETE) ^ self.DICT_ENTRY)
+        # Recursive alternatives have distinct first characters. Longest-match
+        # (^) would reparse each nested element to select an alternative.
+        self.ARRAY = Literal("a") + (self.COMPLETE | self.DICT_ENTRY)
         self.ARRAY.setName("ARRAY")
 
-        self.STRUCT = Literal("(") + OneOrMore(Forward(self.COMPLETE)) + Literal(")")
+        self.STRUCT = Literal("(") + OneOrMore(self.COMPLETE) + Literal(")")
         self.STRUCT.setName("STRUCT")
 
-        self.COMPLETE <<= self.CODE ^ self.ARRAY ^ self.STRUCT
-        self.PARSER = ZeroOrMore(self.COMPLETE)
+        self.COMPLETE <<= self.CODE | self.ARRAY | self.STRUCT
+        limits = Empty().setParseAction(_check_limits, callDuringTry=True)
+        self.PARSER = limits + ZeroOrMore(self.COMPLETE)

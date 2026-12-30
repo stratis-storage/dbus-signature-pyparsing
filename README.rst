@@ -33,7 +33,14 @@ Note that the empty string is a valid signature. Thus, it is important to
 require that the parser parse the entire string by setting the parseAll
 parameter to True. If parseAll is False, which is the default, the parser
 can always parse the empty string, and every string will be parsed and verified
-to be a valid signature.
+to be a valid signature, unless a size limit is exceeded.
+
+The top-level PARSER enforces the D-Bus limits of 255 bytes (each
+signature character is ASCII), 32 nested arrays and 32 nested structs.
+The depth limits are independent and apply along each branch, not across
+siblings. They are checked before descending into the grammar or running
+custom parse actions. See the sections "Valid Signatures" and
+"Marshaling (Wire Format)" in the D-Bus specification.
 
 The Parser object exposes all its sub-parsers as instance attributes.
 The PARSER attribute is the top-level parser, suitable for parsing general
