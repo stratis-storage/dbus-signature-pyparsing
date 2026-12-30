@@ -50,3 +50,50 @@ class ParseTestCase(unittest.TestCase):
             parser.parseString("a{byy}", parseAll=True)
         with self.assertRaises(pyparsing.ParseException):
             parser.parseString("a{ayy}", parseAll=True)
+
+    def test_length(self):
+        """The limit counts ASCII type codes, not complete types."""
+        parser = self._PARSER.PARSER
+        for signature in ("i" * 255, "(" + "i" * 253 + ")"):
+            with self.subTest(signature=signature):
+                parser.parseString(signature, parseAll=True)
+                with self.assertRaises(pyparsing.ParseException) as exc:
+                    parser.parseString(signature + "i", parseAll=True)
+                self.assertEqual(exc.exception.loc, 255)
+
+    def test_depth(self):
+        """Array and struct limits are independent and apply per branch."""
+        parser = self._PARSER.PARSER
+        arrays = "a" * 32 + "s"
+        structs = "(" * 32 + "s" + ")" * 32
+        for signature in (
+            arrays + arrays,
+            structs + structs,
+            "a" * 32 + structs,
+            "a(" + "a" * 31 + "i" + "a" * 31 + "s)",
+            "a{s" * 32 + "v" + "}" * 32,
+        ):
+            with self.subTest(signature=signature):
+                parser.parseString(signature, parseAll=True)
+        for signature in (
+            "a" + arrays,
+            "(" + structs + ")",
+            "a(i" + arrays + ")",
+            "a{s" + arrays + "}",
+            "a" * 254 + "s",
+        ):
+            with self.subTest(signature=signature):
+                with self.assertRaises(pyparsing.ParseException):
+                    parser.parseString(signature, parseAll=True)
+
+    def test_embedded_parser(self):
+        """Only check the signature, not surrounding text or rewritten tokens."""
+        parser = Parser()
+        parser.STRING.addParseAction(lambda: "replacement" * 255)
+        prefix = "[" * 300
+        suffix = "]" * 300
+        wrapped = pyparsing.Literal(prefix) + parser.PARSER + suffix
+        result = wrapped.parseString(prefix + "s" + suffix, parseAll=True)
+        self.assertEqual(result[1], "replacement" * 255)
+        parenthesized = "(" + parser.PARSER + ")"
+        parenthesized.parseString("(" + "i " * 255 + ")", parseAll=True)
